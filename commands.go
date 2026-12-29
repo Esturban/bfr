@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -628,15 +629,19 @@ func toRealJPEG(src string) string {
 	return out
 }
 
-func driveUploadAndShare(path string) string {
+// uploadAndShare uploads path to Drive as-is (no format conversion) and
+// shares it publicly, returning a Buffer-hotlink-safe URL. Shared by
+// driveUploadAndShare (which converts to JPEG first) and driveUploadDocument
+// (which uploads a PDF and a JPEG thumbnail derived from it) so the gog
+// upload/share plumbing exists once.
+func uploadAndShare(path string) string {
 	if _, err := exec.LookPath("gog"); err != nil {
-		blocked("gog CLI is required for image verbs")
+		blocked("gog CLI is required for image/document verbs")
 	}
 	account := driveAccount()
-	upload := toRealJPEG(path)
-	fmt.Fprintf(os.Stderr, "Uploading %s to Drive (%s)...\n", upload, account)
+	fmt.Fprintf(os.Stderr, "Uploading %s to Drive (%s)...\n", path, account)
 
-	out, err := exec.Command("gog", "drive", "upload", upload, "--json", "-a", account).Output()
+	out, err := exec.Command("gog", "drive", "upload", path, "--json", "-a", account).Output()
 	if err != nil {
 		blocked("gog drive upload failed: %s", err)
 	}
@@ -664,6 +669,19 @@ func driveUploadAndShare(path string) string {
 	}
 
 	return fmt.Sprintf("https://drive.usercontent.google.com/download?id=%s&export=view", fileID)
+}
+
+func driveUploadAndShare(path string) string {
+	return uploadAndShare(toRealJPEG(path))
+}
+
+// driveUploadDocument uploads a PDF as-is (docURL) plus a JPEG thumbnail of
+// its first page via sips (thumbURL) -- DocumentAssetInput requires both a
+// url and a thumbnailUrl.
+func driveUploadDocument(path string) (docURL, thumbURL string) {
+	docURL = uploadAndShare(path)
+	thumbURL = uploadAndShare(toRealJPEG(path))
+	return
 }
 
 func cmdImage(channelArg, file, path string) {
@@ -716,4 +734,82 @@ func cmdDraftImage(channelArg, file, path string) {
 	}
 	handleDraftResult(channelArg, result, resp)
 	fmt.Printf("Image asset URL: %s\n", url)
+}
+
+// isLink reports whether arg is a web link rather than a local file path.
+func isLink(arg string) bool {
+	lower := strings.ToLower(arg)
+	return strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://")
+}
+
+// checkDocumentLinks refuses anything Buffer could not fetch itself. The
+// cover is mandatory because DocumentAssetInput requires thumbnailUrl
+// alongside url, and there is no local file here to derive one from.
+func checkDocumentLinks(docURL, thumbURL string) error {
+	if thumbURL == "" {
+		return fmt.Errorf("a PDF link also needs a cover picture link: bfr draft-document <channel> <file.md> <pdf-url> <cover-url>")
+	}
+	for _, link := range []string{docURL, thumbURL} {
+		u, err := url.Parse(link)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("not a public https link: %s", link)
+		}
+	}
+	return nil
+}
+
+// documentTitle is the file name of a path or link without its extension.
+func documentTitle(ref string) string {
+	if isLink(ref) {
+		if u, err := url.Parse(ref); err == nil {
+			ref = u.Path
+		}
+	}
+	base := filepath.Base(ref)
+	return strings.TrimSuffix(base, filepath.Ext(base))
+}
+
+func documentAsset(docURL, thumbURL, title string) []map[string]interface{} {
+	return []map[string]interface{}{{"document": map[string]string{"url": docURL, "thumbnailUrl": thumbURL, "title": title}}}
+}
+
+// cmdDraftDocument drafts a post with a PDF attached as a Buffer "document"
+// asset, which LinkedIn renders as a swipeable in-feed document. ref is
+// either a local PDF (uploaded through Drive, cover made from page one) or
+// a public https link, in which case thumbURL is the cover's link and
+// nothing is uploaded. Title comes from the PDF's file name since
+// DocumentAssetInput requires one.
+func cmdDraftDocument(channelArg, file, ref, thumbURL string) {
+	if isLink(ref) {
+		if err := checkDocumentLinks(ref, thumbURL); err != nil {
+			blocked("%s", err)
+		}
+	} else if thumbURL != "" {
+		blocked("a cover link only goes with a PDF link; for a local PDF the cover is made from its first page")
+	} else if _, err := os.Stat(ref); err != nil {
+		blocked("document file not found: %s", ref)
+	}
+	channel, err := resolveChannel(channelArg)
+	if err != nil {
+		blocked("%s", err)
+	}
+	text, err := readBody(file)
+	if err != nil {
+		blocked("%s", err)
+	}
+	docURL := ref
+	if !isLink(ref) {
+		docURL, thumbURL = driveUploadDocument(ref)
+	}
+
+	c := newClient()
+	result, resp, err := c.CreatePost(bufferclient.PostInput{
+		Text: text, ChannelID: channel, SchedulingType: "automatic", Mode: "addToQueue", SaveToDraft: true,
+		Assets: documentAsset(docURL, thumbURL, documentTitle(ref)),
+	})
+	if err != nil {
+		blockedResponse(err.Error(), resp)
+	}
+	handleDraftResult(channelArg, result, resp)
+	fmt.Printf("Document asset URL: %s (cover: %s)\n", docURL, thumbURL)
 }
