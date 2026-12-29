@@ -3,7 +3,7 @@
 // mutation -- every write is either mode: addToQueue (post/thread/image,
 // which DO publish for real if the target channel's queue is unpaused --
 // Buffer treats a queued post as live, not draft), saveToDraft: true
-// (draft/draft-image, which never leave draft state), or createIdea
+// (draft/draft-image/draft-document, which never leave draft state), or createIdea
 // (idea, which has no channel attached at all). See `bfr --help` for which
 // verb is which.
 //
@@ -41,6 +41,8 @@ const usageText = `Usage: bfr <command> [args]
   bfr thread <channel> <file.md>          PUBLISHES LIVE -- '---' blocks become a thread, will post
   bfr image  <channel> <file.md> <path>   PUBLISHES LIVE -- drive-upload, attach, queue, will post
   bfr draft-image <channel> <file.md> <path>   draft ON the channel WITH an image -- never posts
+  bfr draft-document <channel> <file.md> <path>   draft ON the channel WITH a PDF document -- never posts
+  bfr draft-document <channel> <file.md> <pdf-url> <cover-url>   same, from public https links, no upload
   bfr attach-image <post-id> <url>        attach an image to an EXISTING draft/post -- never creates a
                                            new one, never changes text/status/schedule
   bfr update <post-id> <file.md>          replace an EXISTING draft's text -- refuses anything not a
@@ -62,8 +64,8 @@ Both real channels have an unpaused queue, so post/thread/image publish for real
 
 <channel> is a channel id or a channel name from 'bfr channels' (cached, case-insensitive).
 Token: export BUFFER_API_KEY, or set it in this repo's .env. Never a flag.
-Image verbs also require BUFFER_DRIVE_ACCOUNT (a gog-authenticated Drive account email) and the
-gog and sips CLIs.
+Image verbs, and draft-document with a local file, also require BUFFER_DRIVE_ACCOUNT (a
+gog-authenticated Drive account email) and the gog and sips CLIs.
 `
 
 func failUsage() {
@@ -139,6 +141,15 @@ func main() {
 			failUsage()
 		}
 		cmdDraftImage(rest[0], rest[1], rest[2])
+	case "draft-document":
+		if len(rest) < 3 {
+			failUsage()
+		}
+		thumbURL := ""
+		if len(rest) >= 4 {
+			thumbURL = rest[3]
+		}
+		cmdDraftDocument(rest[0], rest[1], rest[2], thumbURL)
 	case "attach-image":
 		if len(rest) < 2 {
 			failUsage()

@@ -18,7 +18,7 @@ audience. Full behavior for every verb is in the [Commands](#commands)
 table below. This is just the split that must never get lost in a skim.
 
 **Never publishes (safe to script/automate):**
-`channels`, `idea`, `draft`, `draft-image`, `show`, `list`, `version`
+`channels`, `idea`, `draft`, `draft-image`, `draft-document`, `show`, `list`, `version`
 
 **Publishes live to a real audience:**
 `post`, `thread`, `image`
@@ -62,7 +62,8 @@ flag, it is never echoed or logged.
 BUFFER_API_KEY=your-token-here
 ```
 
-The image verbs (`image`, `draft-image`) additionally require:
+The image verbs (`image`, `draft-image`), and `draft-document` when given a
+local file, additionally require:
 
 - `BUFFER_DRIVE_ACCOUNT`: a `gog`-authenticated Google Drive account
   email, used to upload the image and share it before attaching it to the
@@ -85,6 +86,8 @@ The image verbs (`image`, `draft-image`) additionally require:
 | `bfr thread <channel> <file.md>` | **Publishes live**: `---`-delimited blocks become a thread |
 | `bfr image <channel> <file.md> <path>` | **Publishes live**: Drive upload, attach, queue |
 | `bfr draft-image <channel> <file.md> <path>` | Draft on the channel with an image, never posts |
+| `bfr draft-document <channel> <file.md> <path>` | Draft on the channel with a local PDF as a document (LinkedIn shows it as swipeable pages), never posts. Uploads the PDF and a cover of its first page through Drive |
+| `bfr draft-document <channel> <file.md> <pdf-url> <cover-url>` | Same, with a PDF and a cover picture that are already public `https` links. No upload |
 | `bfr attach-image <post-id> <url>` | Attach an image to an EXISTING draft/post. Never creates a new one, never changes text/status/schedule |
 | `bfr stats <post-id>` | Read-only metrics for one sent post: impressions, reach, reactions, comments, engagement rate. A metric Buffer does not return prints `n/a` (clicks is not returned for LinkedIn) |
 | `bfr stats --sent [n]` | Same columns for the n most recently sent posts (default 10, no max; pages through Buffer), newest first. Read-only |
@@ -99,7 +102,8 @@ The image verbs (`image`, `draft-image`) additionally require:
 
 Both connected channels have an unpaused queue, so `post`/`thread`/`image`
 publish for real; there is no "safe" queue state for them. `idea` and
-`draft`/`draft-image` are the only verbs that never reach an audience.
+`draft`/`draft-image`/`draft-document` are the only write verbs that never
+reach an audience.
 
 `attach-image` takes an already-public URL (not a local file path) and
 edits an existing post/draft in place: it does no Drive upload of its
